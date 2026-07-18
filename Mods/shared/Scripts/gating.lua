@@ -136,10 +136,21 @@ function Gating.attach(M, opts)
             local inv = comps[i]
             if isValid(inv) then
                 local owner = pcs(function() return inv:GetOwner() end, nil)
-                local name = owner and fstr(pcs(function() return owner._nameableItemComponent._name end, nil)) or nil
+                -- SCUM's 2026-07 update moved the custom chest name from
+                -- _nameableItemComponent._name (a bare FString) into the new
+                -- _nameData STRUCT (._nameData.Name, still an FString). Read the
+                -- new path first, fall back to the old one for pre-update builds.
+                -- fstr() turns the FString userdata into a Lua string via :ToString().
+                local nic = owner and pcs(function() return owner._nameableItemComponent end, nil) or nil
+                local name = nic and (
+                    fstr(pcs(function() return nic._nameData.Name end, nil))
+                    or fstr(pcs(function() return nic._name end, nil))
+                ) or nil
+                name = name and trim(name)
+                if name == "" then name = nil end -- unnamed chest -> nil (not a candidate)
                 local x, y
                 if owner then x, y = actorLoc(owner) end
-                out[#out + 1] = { inv = inv, owner = owner, name = name and trim(name) or nil, x = x, y = y }
+                out[#out + 1] = { inv = inv, owner = owner, name = name, x = x, y = y }
             end
         end end
         return out

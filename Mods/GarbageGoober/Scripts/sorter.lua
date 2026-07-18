@@ -398,6 +398,52 @@ function GG.dumpClasses()
     return #rows
 end
 
+-- goober probe [ClassName] — DIAGNOSTIC reflection dumper (admin, read-only). Dumps
+-- the REAL reflected properties + functions of a live class (walking its super
+-- chain), to the log. Defaults to NameableItemComponent (where the chest custom
+-- name lives). Use this when a SCUM update moves/renames a property and the mod
+-- stops seeing a value — reflect the class, find the new field name, repoint the
+-- code. (This is exactly how the 2026-07 _name -> _nameData.Name rename was found.)
+function GG.probeNames(className)
+    className = (className and className ~= "") and className or "NameableItemComponent"
+    -- walk a class + supers, invoking ForEachProperty/ForEachFunction on each.
+    local function walk(cls, what)
+        local guard = 0
+        while isValid(cls) and guard < 12 do
+            guard = guard + 1
+            local cn = pcs(function() return cls:GetFName():ToString() end, "?")
+            local n = 0
+            local ok = pcall(function()
+                cls[what](cls, function(m)
+                    n = n + 1
+                    -- GetFullName reads "<Type> <pkg>:<Name>" — member type + name in one line.
+                    GG.log("     " .. tostring(pcs(function() return m:GetFullName() end, nil)
+                        or pcs(function() return m:GetFName():ToString() end, "?")))
+                end)
+            end)
+            if not ok then GG.log("     (" .. what .. " unsupported on " .. cn .. ")"); return end
+            if n == 0 then GG.log("     -- " .. cn .. ": (none) --") end
+            cls = pcs(function() return cls:GetSuperStruct() end, nil)
+                or pcs(function() return cls:GetSuperClass() end, nil)
+        end
+    end
+    local sample = FindAllOf(className)
+    local obj = nil
+    if sample then for i = 1, #sample do if isValid(sample[i]) then obj = sample[i]; break end end end
+    if not isValid(obj) then
+        GG.log("probe: no live instance of '" .. className .. "' found")
+        GG.reply("probe: no live '" .. className .. "'"); return 0
+    end
+    local cls = pcs(function() return obj:GetClass() end, nil)
+    GG.log("=== PROPERTIES of " .. className .. " (live class " .. classOf(obj) .. ") ===")
+    walk(cls, "ForEachProperty")
+    GG.log("=== FUNCTIONS of " .. className .. " ===")
+    walk(cls, "ForEachFunction")
+    GG.log("probe done.")
+    GG.reply("probe: reflected members of '" .. className .. "' written to GarbageGoober.log")
+    return 1
+end
+
 -- Build the category tree from the config paths, at ANY depth. Returns:
 --   roots[node]=true       (a path's first element — top-level categories)
 --   childrenOf[node]={..}  (direct children; every node is a key, leaves map to {})
@@ -518,6 +564,7 @@ local function helpLines(includeAdmin)
         h[#h + 1] = "  -- admin --"
         h[#h + 1] = "  goober pause-all/resume-all — pause / resume the automatic sweep server-wide"
         h[#h + 1] = "  goober classes      — list every live item class + its category (to the log)"
+        h[#h + 1] = "  goober probe [Class] — dump a live class's reflected props/functions to the log (default NameableItemComponent; for diagnosing SCUM-update field renames)"
         h[#h + 1] = "  goober reload       — reload Config.lua (categories/settings), then sort once"
         if GG.config and GG.config.entitlementsEnabled then
             h[#h + 1] = "  -- admin: access control (per player; per flag = fallback) --"
@@ -587,6 +634,10 @@ function GG.handleCommand(arg)
     elseif arg == "chests" then
         GG.log("auditing chests in your flag (goober chests)")
         if type(GG.dumpChests) == "function" then pcall(GG.dumpChests) end
+    elseif arg == "probe" or arg:sub(1, 6) == "probe " then
+        local cls = trim(arg:sub(6))
+        GG.log("reflecting class members (goober probe " .. (cls ~= "" and cls or "NameableItemComponent") .. ")")
+        if type(GG.probeNames) == "function" then pcall(GG.probeNames, cls) end
     elseif arg == "types" then
         if type(GG.dumpTypes) == "function" then pcall(GG.dumpTypes, "") end
     elseif arg:sub(1, 6) == "types " then
